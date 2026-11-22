@@ -1,16 +1,18 @@
 import { createHmac, timingSafeEqual } from 'crypto';
 
-export type SessionRole = 'admin' | 'provider' | 'user';
+// 'applicant' = a logged-in phone that has not registered as a provider yet.
+export type SessionRole = 'admin' | 'provider' | 'user' | 'applicant';
 
 export interface Session {
   role: SessionRole;
-  sub: string; // 'admin', the provider id, or the user id
+  sub: string; // 'admin', provider id, user id, or (applicant) the phone number
   exp: number; // unix seconds
 }
 
 export const ADMIN_COOKIE = 'namma_admin_session';
 export const PROVIDER_COOKIE = 'namma_provider_session';
 export const USER_COOKIE = 'namma_user_session';
+export const APPLICANT_COOKIE = 'namma_applicant_session';
 
 function secret(): string {
   const s = process.env.SESSION_SECRET;

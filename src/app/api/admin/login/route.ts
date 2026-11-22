@@ -1,6 +1,7 @@
 import { createHash, timingSafeEqual } from 'crypto';
 import { NextResponse } from 'next/server';
 import { jsonError, readJson } from '@/lib/server/auth';
+import { recordAudit } from '@/lib/server/db';
 import { getT } from '@/lib/i18n/server';
 import { clientIp, rateLimit } from '@/lib/server/rateLimit';
 import { ADMIN_COOKIE, createSessionToken, sessionCookieOptions } from '@/lib/server/session';
@@ -33,8 +34,10 @@ export async function POST(request: Request) {
 
   const { pin } = await readJson(request);
   if (typeof pin !== 'string' || !timingSafeEqual(digest(pin), digest(expected))) {
+    await recordAudit({ actor: 'admin', action: 'login.failed', ip: clientIp(request) });
     return jsonError(t('err.adminPin'), 401);
   }
+  await recordAudit({ actor: 'admin', action: 'login', ip: clientIp(request) });
 
   const res = NextResponse.json({ ok: true });
   res.cookies.set(ADMIN_COOKIE, createSessionToken('admin', 'admin', SESSION_TTL), sessionCookieOptions(SESSION_TTL));

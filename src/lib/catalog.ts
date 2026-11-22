@@ -14,6 +14,19 @@ export const TALUKS: Taluk[] = [
 ];
 
 export const LAUNCHED_TALUKS = TALUKS.filter((t) => t.is_launched);
+
+// Approximate centre (the taluk town) of each taluk, used only in the browser by
+// "Near me" to pick the closest taluk. APPROXIMATE — verify before relying on
+// anything finer than taluk level; villages have no coordinates yet.
+export const TALUK_CENTRES: Record<string, { lat: number; lng: number }> = {
+  Hosanagara: { lat: 13.914, lng: 75.067 },
+  Sagar: { lat: 14.167, lng: 75.033 },
+  Thirthahalli: { lat: 13.688, lng: 75.244 },
+  Shivamogga: { lat: 13.93, lng: 75.568 },
+  Bhadravathi: { lat: 13.84, lng: 75.703 },
+  Shikaripura: { lat: 14.27, lng: 75.35 },
+  Soraba: { lat: 14.382, lng: 75.096 },
+};
 export const DEFAULT_TALUK_KN = 'ಹೊಸನಗರ';
 
 export const LOCATIONS: Location[] = [

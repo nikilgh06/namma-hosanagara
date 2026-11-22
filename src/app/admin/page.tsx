@@ -7,6 +7,9 @@ import { CATEGORIES, LOCATIONS, TALUKS, getCategory } from '@/lib/catalog';
 import { FEATURE_APMC } from '@/lib/config';
 import { ProviderStatus, ServiceProvider } from '@/lib/types';
 import AdminRatesPanel from '@/features/apmc/AdminRatesPanel';
+import DetailModal from '@/components/admin/DetailModal';
+import AnalyticsPanel from '@/components/admin/AnalyticsPanel';
+import LocationCapture, { CapturedPoint } from '@/components/LocationCapture';
 import {
   ShieldCheck,
   PlusCircle,
@@ -16,11 +19,37 @@ import {
   LogOut,
   Home,
   Clock,
-  Trash2,
+  Archive,
+  ArchiveRestore,
+  KeyRound,
+  ShieldOff,
   UserRound,
+  Download,
 } from 'lucide-react';
 
-type Tab = 'pending' | 'reports' | 'add-provider' | 'providers' | 'rates';
+type Tab = 'analytics' | 'pending' | 'reports' | 'add-provider' | 'providers' | 'users' | 'audit' | 'rates';
+
+interface AdminUser {
+  id: string;
+  name: string;
+  phone: string;
+  erased: boolean;
+  created_at: string;
+  last_seen_at: string;
+  contacts: number;
+  saved: number;
+  ratings: number;
+  reports: number;
+}
+
+interface AuditRow {
+  at: string;
+  actor: string;
+  action: string;
+  target?: string;
+  detail?: string;
+  ip?: string;
+}
 
 interface OpenReport {
   id: string;
@@ -45,16 +74,22 @@ const STATUS_LABEL: Record<ProviderStatus, { text: string; className: string }> 
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [activeTab, setActiveTab] = useState<Tab>('pending');
+  const [detailTarget, setDetailTarget] = useState<{ kind: 'provider' | 'user'; id: string } | null>(null);
   const [providers, setProviders] = useState<ServiceProvider[]>([]);
   const [loading, setLoading] = useState(true);
   const [reports, setReports] = useState<OpenReport[]>([]);
   const [userCount, setUserCount] = useState(0);
+  const [users, setUsers] = useState<AdminUser[] | null>(null);
+  const [audit, setAudit] = useState<AuditRow[] | null>(null);
   const [notice, setNotice] = useState<{ kind: 'ok' | 'error'; text: string } | null>(null);
 
   // Add-provider form
   const [newNameKn, setNewNameKn] = useState('');
   const [newNameEn, setNewNameEn] = useState('');
   const [newPhone, setNewPhone] = useState('');
+  const [newPin, setNewPin] = useState('');
+  const [newLocation, setNewLocation] = useState<CapturedPoint | null>(null);
+  const [newShowOnMap, setNewShowOnMap] = useState(false);
   const [newCategoryId, setNewCategoryId] = useState(CATEGORIES[0].id);
   const [newLocationId, setNewLocationId] = useState(LOCATIONS[0].id);
   const [isVerified, setIsVerified] = useState(true);
@@ -87,9 +122,12 @@ export default function AdminDashboardPage() {
     };
   }, [router]);
 
-  const pendingProviders = providers.filter((p) => p.status === 'pending');
+  const [showArchived, setShowArchived] = useState(false);
+  const active = providers.filter((p) => !p.archived_at && !p.erased_at);
+  const archived = providers.filter((p) => p.archived_at || p.erased_at);
+  const pendingProviders = active.filter((p) => p.status === 'pending');
 
-  const patchProvider = async (id: string, patch: Partial<Pick<ServiceProvider, 'status' | 'is_available_today'>>) => {
+  const patchProvider = async (id: string, patch: { status?: ServiceProvider['status']; is_available_today?: boolean; review_note?: string }) => {
     const res = await fetch(`/api/admin/providers/${id}`, {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
@@ -103,14 +141,60 @@ export default function AdminDashboardPage() {
     setProviders((prev) => prev.map((p) => (p.id === id ? provider : p)));
   };
 
-  const removeProvider = async (p: ServiceProvider) => {
-    if (!window.confirm(`"${p.name_kn}" ಅನ್ನು ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಬೇಕೇ?`)) return;
-    const res = await fetch(`/api/admin/providers/${p.id}`, { method: 'DELETE' });
+  // No hard delete: archive (restorable) keeps leads, ratings and the audit trail.
+  const setArchived = async (p: ServiceProvider, value: boolean) => {
+    if (value && !window.confirm(`"${p.name_kn}" ಅನ್ನು ಆರ್ಕೈವ್ ಮಾಡಬೇಕೇ? ಸಾರ್ವಜನಿಕರಿಗೆ ಕಾಣುವುದಿಲ್ಲ; ನಂತರ ಮರುಸ್ಥಾಪಿಸಬಹುದು. (Archive? Hidden from the public; can be restored.)`)) return;
+    const res = await fetch(`/api/admin/providers/${p.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ archived: value }),
+    });
     if (!res.ok) {
-      flash('error', 'ಅಳಿಸಲು ಆಗಲಿಲ್ಲ.');
+      flash('error', 'ಬದಲಾವಣೆ ಸೇವ್ ಆಗಲಿಲ್ಲ.');
       return;
     }
-    setProviders((prev) => prev.filter((x) => x.id !== p.id));
+    const { provider } = await res.json();
+    setProviders((prev) => prev.map((x) => (x.id === p.id ? provider : x)));
+    flash('ok', value ? 'ಆರ್ಕೈವ್ ಮಾಡಲಾಗಿದೆ (Archived).' : 'ಮರುಸ್ಥಾಪಿಸಲಾಗಿದೆ (Restored).');
+  };
+
+  // Typed ERASE + a reason: only for a person's data-removal request (DPDP).
+  const askErase = (who: string): string | null => {
+    const typed = window.prompt(
+      `"${who}" ಅವರ ವೈಯಕ್ತಿಕ ಮಾಹಿತಿ ಶಾಶ್ವತವಾಗಿ ಅಳಿಸಲಾಗುತ್ತದೆ (ಮರಳಿ ಪಡೆಯಲು ಸಾಧ್ಯವಿಲ್ಲ).\nOnly on the person's own request. Type ERASE to continue:`,
+    );
+    if (typed !== 'ERASE') return null;
+    const reason = window.prompt('ಕಾರಣ / Reason (e.g. "Requested on WhatsApp, 21 Nov"):');
+    return reason && reason.trim().length >= 5 ? reason.trim() : null;
+  };
+
+  const eraseProvider = async (p: ServiceProvider) => {
+    const reason = askErase(p.name_kn);
+    if (!reason) return;
+    const res = await fetch(`/api/admin/providers/${p.id}/erase`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'ERASE', reason }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      flash('error', data.error ?? 'ಆಗಲಿಲ್ಲ.');
+      return;
+    }
+    setProviders((prev) => prev.map((x) => (x.id === p.id ? { ...x, erased_at: new Date().toISOString(), name_kn: 'ಅಳಿಸಲಾದ ಸೇವಾದಾರ', name_en: 'Erased provider', primary_phone: '' } : x)));
+    flash('ok', 'ವೈಯಕ್ತಿಕ ಮಾಹಿತಿ ಅಳಿಸಲಾಗಿದೆ (Personal data erased).');
+  };
+
+  const resetPin = async (p: ServiceProvider) => {
+    if (!window.confirm(`"${p.name_kn}" ಅವರಿಗೆ ಹೊಸ PIN ರಚಿಸಬೇಕೇ? ಹಳೆಯ PIN ಕೆಲಸ ಮಾಡುವುದಿಲ್ಲ. (Create a new PIN?)`)) return;
+    const res = await fetch(`/api/admin/providers/${p.id}/reset-pin`, { method: 'POST' });
+    if (!res.ok) {
+      flash('error', 'ಆಗಲಿಲ್ಲ.');
+      return;
+    }
+    const { pin } = await res.json();
+    // Shown once; read it out on a call to the provider's registered number.
+    window.alert(`ಹೊಸ PIN / New PIN: ${pin}\n\nಸೇವಾದಾರರ ನೋಂದಾಯಿತ ನಂಬರ್‌ಗೆ ಕರೆ ಮಾಡಿ ತಿಳಿಸಿ. Call the provider's registered number and tell them. It won't be shown again.`);
   };
 
   // Group open reports per provider so the admin handles each number once.
@@ -141,6 +225,9 @@ export default function AdminDashboardPage() {
           category_id: newCategoryId,
           base_location_id: newLocationId,
           verified: isVerified,
+          pin: newPin,
+          location: newLocation,
+          show_on_map: Boolean(newLocation) && newShowOnMap,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -153,6 +240,9 @@ export default function AdminDashboardPage() {
       setNewNameKn('');
       setNewNameEn('');
       setNewPhone('');
+      setNewPin('');
+      setNewLocation(null);
+      setNewShowOnMap(false);
     } finally {
       setSubmitting(false);
     }
@@ -163,31 +253,63 @@ export default function AdminDashboardPage() {
     router.push('/');
   };
 
+  // Users and the audit log are fetched only when their tab is opened.
+  const openTab = async (id: Tab) => {
+    setActiveTab(id);
+    if (id === 'users') {
+      const res = await fetch('/api/admin/users');
+      if (res.ok) setUsers((await res.json()).users);
+    }
+    if (id === 'audit') {
+      const res = await fetch('/api/admin/audit');
+      if (res.ok) setAudit((await res.json()).entries);
+    }
+  };
+
+  const eraseUser = async (u: AdminUser) => {
+    const reason = askErase(u.name);
+    if (!reason) return;
+    const res = await fetch(`/api/admin/users/${u.id}/erase`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ confirm: 'ERASE', reason }),
+    });
+    if (!res.ok) {
+      flash('error', 'ಆಗಲಿಲ್ಲ.');
+      return;
+    }
+    setUsers((prev) => prev?.map((x) => (x.id === u.id ? { ...x, name: 'Erased user', phone: '—', erased: true } : x)) ?? null);
+    flash('ok', 'ಗ್ರಾಹಕರ ವೈಯಕ್ತಿಕ ಮಾಹಿತಿ ಅಳಿಸಲಾಗಿದೆ (User data erased).');
+  };
+
   const tabs: { id: Tab; label: string; badge?: number }[] = [
     { id: 'pending', label: '🔔 ಹೊಸ ಅನುಮೋದನೆ', badge: pendingProviders.length },
+    { id: 'analytics', label: '📈 ವಿಶ್ಲೇಷಣೆ (Analytics)' },
     { id: 'reports', label: '⚠️ ದೂರುಗಳು', badge: reportsByProvider.length },
     { id: 'add-provider', label: '➕ ಸೇರ್ಪಡೆ' },
-    { id: 'providers', label: `📋 ಪಟ್ಟಿ (${providers.length})` },
+    { id: 'providers', label: `📋 ಪಟ್ಟಿ (${active.length})` },
+    { id: 'users', label: `👥 ಗ್ರಾಹಕರು (${userCount})` },
+    { id: 'audit', label: '🧾 ಲಾಗ್ (Audit)' },
     ...(FEATURE_APMC ? [{ id: 'rates' as Tab, label: '📊 APMC (beta)' }] : []),
   ];
 
   const inputClass = 'w-full py-2.5 px-3 rounded-xl border border-slate-300 text-sm font-medium';
 
   return (
-    <div className="min-h-screen bg-slate-100 flex flex-col justify-between max-w-lg mx-auto">
+    <div className="min-h-screen bg-slate-100 flex flex-col justify-between max-w-lg mx-auto w-full overflow-x-hidden">
       {/* Admin Top Navigation */}
       <header className="bg-slate-900 text-white p-4 shadow-md sticky top-0 z-30 flex items-center justify-between">
-        <div className="flex items-center space-x-2">
-          <div className="w-8 h-8 rounded-lg bg-yellow-400 text-slate-950 flex items-center justify-center font-bold">
+        <div className="flex items-center space-x-2 min-w-0">
+          <div className="w-8 h-8 rounded-lg bg-yellow-400 text-slate-950 flex items-center justify-center font-bold shrink-0">
             <ShieldCheck className="w-5 h-5" />
           </div>
-          <div>
-            <h1 className="text-sm font-bold">ನಮ್ಮ ಹೊಸನಗರ • ಅಡ್ಮಿನ್ ಪೋರ್ಟಲ್</h1>
-            <p className="text-[11px] text-yellow-400">ಅಧಿಕೃತ ನಿರ್ವಹಣಾ ಫಲಕ</p>
+          <div className="min-w-0">
+            <h1 className="text-sm font-bold truncate">ನಮ್ಮ ಹೊಸನಗರ • ಅಡ್ಮಿನ್ ಪೋರ್ಟಲ್</h1>
+            <p className="text-[11px] text-yellow-400 truncate">ಅಧಿಕೃತ ನಿರ್ವಹಣಾ ಫಲಕ</p>
           </div>
         </div>
 
-        <div className="flex items-center space-x-2">
+        <div className="flex items-center space-x-2 shrink-0 ml-2">
           <Link
             href="/"
             className="text-xs bg-slate-800 hover:bg-slate-700 text-white px-2.5 py-1.5 rounded-lg flex items-center gap-1"
@@ -207,12 +329,12 @@ export default function AdminDashboardPage() {
 
       <main className="flex-1 p-4 space-y-4">
         {/* Quick Stats Grid */}
-        <div className="grid grid-cols-4 gap-2">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
           <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm text-center">
             <Users className="w-4 h-4 mx-auto text-malnad-700 mb-1" />
             <p className="text-[11px] text-slate-500 font-semibold">ಪರಿಶೀಲಿತರು</p>
             <p className="text-base font-black text-slate-900">
-              {providers.filter((p) => p.status === 'verified').length}
+              {active.filter((p) => p.status === 'verified').length}
             </p>
           </div>
           <div className="bg-white p-3 rounded-2xl border border-slate-200 shadow-sm text-center">
@@ -239,7 +361,7 @@ export default function AdminDashboardPage() {
           {tabs.map((t) => (
             <button
               key={t.id}
-              onClick={() => setActiveTab(t.id)}
+              onClick={() => openTab(t.id)}
               className={`py-2 px-3 rounded-lg transition whitespace-nowrap flex items-center gap-1.5 ${
                 activeTab === t.id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-600'
               }`}
@@ -296,6 +418,13 @@ export default function AdminDashboardPage() {
                       {p.whatsapp_number && p.whatsapp_number !== p.primary_phone ? ` • WA ${p.whatsapp_number}` : ''}
                       {p.experience_years !== undefined ? ` • ಅನುಭವ: ${p.experience_years} ವರ್ಷ` : ''}
                     </p>
+                    <p className="text-[11px] text-slate-400 mt-0.5">
+                      ಸಲ್ಲಿಸಿದ್ದು · Submitted {new Date(p.created_at).toLocaleString('en-IN', { dateStyle: 'medium', timeStyle: 'short' })}
+                      {p.location ? ' • 🛰️ GPS' : ''}
+                    </p>
+                    <button onClick={() => setDetailTarget({ kind: 'provider', id: p.id })} className="text-xs font-bold text-malnad-700 mt-1">
+                      ಪೂರ್ಣ ವಿವರ · Full details →
+                    </button>
                   </div>
 
                   <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100">
@@ -313,7 +442,12 @@ export default function AdminDashboardPage() {
                       ✓ ಅನುಮೋದಿಸಿ
                     </button>
                     <button
-                      onClick={() => patchProvider(p.id, { status: 'rejected' })}
+                      onClick={() => {
+                        // The provider sees this reason on their dashboard.
+                        const reason = window.prompt('ತಿರಸ್ಕರಿಸಲು ಕಾರಣ (ಸೇವಾದಾರರಿಗೆ ಕಾಣುತ್ತದೆ) · Reason for rejecting (the provider will see it):');
+                        if (reason === null) return;
+                        patchProvider(p.id, { status: 'rejected', review_note: reason });
+                      }}
                       className="bg-red-100 hover:bg-red-200 text-red-800 font-bold text-xs py-2.5 px-2 rounded-xl text-center"
                     >
                       ✕ ತಿರಸ್ಕರಿಸಿ
@@ -455,6 +589,33 @@ export default function AdminDashboardPage() {
               </div>
 
               <div>
+                <label className="block text-xs font-bold text-slate-700 mb-1">ಲಾಗಿನ್ PIN (ಐಚ್ಛಿಕ) — Login PIN (optional)</label>
+                <input
+                  type="password"
+                  inputMode="numeric"
+                  autoComplete="off"
+                  pattern="[0-9]{4}"
+                  maxLength={4}
+                  value={newPin}
+                  onChange={(e) => setNewPin(e.target.value.replace(/\D/g, ''))}
+                  placeholder="••••"
+                  className={inputClass}
+                />
+                <p className="text-[11px] text-slate-500 mt-1">ಸೇವಾದಾರರೇ ಟೈಪ್ ಮಾಡಲಿ, ಅಥವಾ ನಂತರ &quot;PIN&quot; ಬಟನ್ ಬಳಸಿ. Let the provider type it, or use the PIN button later.</p>
+              </div>
+
+              <div>
+                <p className="block text-xs font-bold text-slate-700 mb-1">ಅಂಗಡಿಯ ಸ್ಥಳ (ಅಲ್ಲೇ ನಿಂತು ಒತ್ತಿ) — Shop location (tap while standing there)</p>
+                <LocationCapture value={newLocation} onChange={setNewLocation} />
+                {newLocation && (
+                  <label className="flex items-center gap-2 text-xs font-semibold text-slate-800 mt-2">
+                    <input type="checkbox" checked={newShowOnMap} onChange={(e) => setNewShowOnMap(e.target.checked)} className="w-4 h-4" />
+                    ಗ್ರಾಹಕರು ಅಂಗಡಿಗೆ ಬರಬಹುದು (show directions)
+                  </label>
+                )}
+              </div>
+
+              <div>
                 <label className="block text-xs font-bold text-slate-700 mb-1">ಊರು / ಗ್ರಾಮ ಪಂಚಾಯತಿ</label>
                 <select value={newLocationId} onChange={(e) => setNewLocationId(e.target.value)} className={inputClass}>
                   {TALUKS.map((t) => (
@@ -494,14 +655,25 @@ export default function AdminDashboardPage() {
         {/* TAB: Provider Management */}
         {!loading && activeTab === 'providers' && (
           <div className="space-y-2">
-            {providers.map((p) => (
-              <div key={p.id} className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm space-y-2">
+            <div className="flex bg-slate-200 p-1 rounded-xl gap-1 text-xs font-bold">
+              <button onClick={() => setShowArchived(false)} className={`flex-1 py-1.5 rounded-lg ${!showArchived ? 'bg-white shadow-sm' : 'text-slate-600'}`}>
+                ಸಕ್ರಿಯ / Active ({active.length})
+              </button>
+              <button onClick={() => setShowArchived(true)} className={`flex-1 py-1.5 rounded-lg ${showArchived ? 'bg-white shadow-sm' : 'text-slate-600'}`}>
+                ಆರ್ಕೈವ್ / Archived ({archived.length})
+              </button>
+            </div>
+            {(showArchived ? archived : active).map((p) => (
+              <div key={p.id} className={`p-3.5 rounded-2xl border shadow-sm space-y-2 ${p.archived_at || p.erased_at ? 'bg-slate-50 border-slate-200 opacity-90' : 'bg-white border-slate-200'}`}>
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h4 className="font-bold text-sm text-slate-900 leading-tight">{p.name_kn}</h4>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      📞 {p.primary_phone} • 📍 {p.village_name_kn} ({p.taluk_name_kn})
+                      📞 {p.primary_phone} • 📍 {p.village_name_kn} ({p.taluk_name_kn}){p.location ? ' • 🛰️ GPS' : ''}
                     </p>
+                    <button onClick={() => setDetailTarget({ kind: 'provider', id: p.id })} className="text-[11px] font-bold text-malnad-700 mt-0.5">
+                      ವಿವರ · Details →
+                    </button>
                     <p className="text-[11px] text-emerald-700 font-semibold mt-0.5">
                       ಸಂಪರ್ಕಗಳು: {p.total_calls_count} • 👍 {p.thumbs_up_count} 👎 {p.thumbs_down_count ?? 0} •{' '}
                       {p.is_available_today ? 'ಲಭ್ಯ' : 'ಇಂದು ಬ್ಯುಸಿ'}
@@ -512,6 +684,22 @@ export default function AdminDashboardPage() {
                   </span>
                 </div>
 
+                {p.erased_at ? (
+                  <p className="text-[11px] text-slate-500 pt-2 border-t border-slate-100">
+                    ವೈಯಕ್ತಿಕ ಮಾಹಿತಿ ಅಳಿಸಲಾಗಿದೆ • Personal data erased {new Date(p.erased_at).toLocaleDateString('en-IN')}
+                  </p>
+                ) : p.archived_at ? (
+                  <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
+                    <button onClick={() => setArchived(p, false)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white flex items-center gap-1">
+                      <ArchiveRestore className="w-3.5 h-3.5" />
+                      ಮರುಸ್ಥಾಪಿಸಿ (Restore)
+                    </button>
+                    <button onClick={() => eraseProvider(p)} className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 flex items-center gap-1 ml-auto">
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      ಮಾಹಿತಿ ಅಳಿಸಿ (on request)
+                    </button>
+                  </div>
+                ) : (
                 <div className="flex flex-wrap gap-1.5 pt-2 border-t border-slate-100">
                   {p.status !== 'verified' && (
                     <button
@@ -536,20 +724,122 @@ export default function AdminDashboardPage() {
                     {p.is_available_today ? 'ಬ್ಯುಸಿ ಮಾಡಿ' : 'ಲಭ್ಯ ಮಾಡಿ'}
                   </button>
                   <button
-                    onClick={() => removeProvider(p)}
-                    aria-label="ಅಳಿಸಿ (Delete)"
-                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-red-50 text-red-700 flex items-center gap-1 ml-auto"
+                    onClick={() => resetPin(p)}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 flex items-center gap-1"
                   >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    ಅಳಿಸಿ
+                    <KeyRound className="w-3.5 h-3.5" />
+                    PIN
+                  </button>
+                  <button
+                    onClick={() => setArchived(p, true)}
+                    className="text-xs font-bold px-2.5 py-1.5 rounded-lg bg-amber-50 text-amber-800 flex items-center gap-1 ml-auto"
+                  >
+                    <Archive className="w-3.5 h-3.5" />
+                    ಆರ್ಕೈವ್ (Archive)
                   </button>
                 </div>
+                )}
               </div>
             ))}
+            {(showArchived ? archived : active).length === 0 && (
+              <p className="text-center text-sm text-slate-500 py-6">ಏನೂ ಇಲ್ಲ (Nothing here)</p>
+            )}
           </div>
         )}
 
+        {/* TAB: Users (villagers) — masked phones, deletion on request */}
+        {!loading && activeTab === 'users' && (
+          <div className="space-y-2">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm">
+              <h3 className="font-bold text-sm text-slate-900">👥 ನೋಂದಾಯಿತ ಗ್ರಾಹಕರು (Users)</h3>
+              <p className="text-xs text-slate-500 mt-0.5">
+                ಫೋನ್ ಸಂಖ್ಯೆ ಮರೆಮಾಡಲಾಗಿದೆ. ಗ್ರಾಹಕರು ಸ್ವತಃ ಕೇಳಿದರೆ ಮಾತ್ರ ಅವರ ಮಾಹಿತಿ ಅಳಿಸಿ. Phones are masked; erase only on the person&apos;s own request. Nothing is ever hard-deleted.
+              </p>
+            </div>
+            {users === null ? (
+              <p className="text-center text-sm text-slate-500 py-6">ಲೋಡ್ ಆಗುತ್ತಿದೆ...</p>
+            ) : users.length === 0 ? (
+              <p className="text-center text-sm text-slate-500 py-6">ಇನ್ನೂ ಯಾರೂ ಇಲ್ಲ (No users yet)</p>
+            ) : (
+              users.map((u) => (
+                <div key={u.id} className="bg-white p-3.5 rounded-2xl border border-slate-200 shadow-sm flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <button onClick={() => setDetailTarget({ kind: 'user', id: u.id })} className="font-bold text-sm text-slate-900 truncate text-left hover:underline">
+                      {u.name} →
+                    </button>
+                    <p className="text-xs text-slate-500 font-mono">{u.phone}</p>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      ಸಂಪರ್ಕ {u.contacts} • ⭐ {u.saved} • 👍👎 {u.ratings} • ⚠️ {u.reports}
+                    </p>
+                    <p className="text-[11px] text-slate-400">
+                      Joined {new Date(u.created_at).toLocaleDateString('en-IN')} • Last seen{' '}
+                      {new Date(u.last_seen_at).toLocaleDateString('en-IN')}
+                    </p>
+                  </div>
+                  {u.erased ? (
+                    <span className="shrink-0 text-[11px] text-slate-400">ಅಳಿಸಲಾಗಿದೆ / Erased</span>
+                  ) : (
+                    <button
+                      onClick={() => eraseUser(u)}
+                      className="shrink-0 text-xs font-bold px-2.5 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 flex items-center gap-1"
+                    >
+                      <ShieldOff className="w-3.5 h-3.5" />
+                      ಮಾಹಿತಿ ಅಳಿಸಿ (on request)
+                    </button>
+                  )}
+                </div>
+              ))
+            )}
+          </div>
+        )}
+
+        {/* TAB: Audit log — who changed what, newest first */}
+        {!loading && activeTab === 'audit' && (
+          <div className="space-y-2">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex items-center justify-between gap-2">
+              <div>
+                <h3 className="font-bold text-sm text-slate-900">🧾 ಚಟುವಟಿಕೆ ಲಾಗ್ (Audit log)</h3>
+                <p className="text-xs text-slate-500 mt-0.5">ಕೊನೆಯ 200 ಬದಲಾವಣೆಗಳು • Last 200 changes</p>
+              </div>
+              <button
+                onClick={() => {
+                  // A file download from an API route, not a page navigation.
+                  window.open('/api/admin/export', '_blank');
+                }}
+                className="shrink-0 text-xs font-bold px-3 py-2 rounded-lg bg-slate-900 text-white flex items-center gap-1"
+              >
+                <Download className="w-3.5 h-3.5" />
+                ಪಟ್ಟಿ CSV
+              </button>
+            </div>
+            {audit === null ? (
+              <p className="text-center text-sm text-slate-500 py-6">ಲೋಡ್ ಆಗುತ್ತಿದೆ...</p>
+            ) : (
+              <div className="bg-white rounded-2xl border border-slate-200 shadow-sm divide-y divide-slate-100">
+                {audit.map((a, i) => (
+                  <div key={i} className="p-3 text-xs">
+                    <div className="flex justify-between gap-2">
+                      <span className="font-bold text-slate-900">{a.action}</span>
+                      <span className="text-slate-400 shrink-0">{new Date(a.at).toLocaleString('en-IN')}</span>
+                    </div>
+                    <p className="text-slate-500 break-all">
+                      {a.actor}
+                      {a.target ? ` → ${a.target}` : ''}
+                      {a.detail ? ` • ${a.detail}` : ''}
+                      {a.ip ? ` • ${a.ip}` : ''}
+                    </p>
+                  </div>
+                ))}
+                {audit.length === 0 && <p className="p-4 text-center text-sm text-slate-500">ಇನ್ನೂ ಏನೂ ಇಲ್ಲ</p>}
+              </div>
+            )}
+          </div>
+        )}
+
+        {!loading && activeTab === 'analytics' && <AnalyticsPanel />}
+
         {FEATURE_APMC && activeTab === 'rates' && <AdminRatesPanel />}
+        <DetailModal target={detailTarget} onClose={() => setDetailTarget(null)} />
       </main>
     </div>
   );

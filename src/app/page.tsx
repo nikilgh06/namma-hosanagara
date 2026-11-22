@@ -4,6 +4,7 @@ import { ChevronRight, MapPin, Star } from 'lucide-react';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import SearchBox from '@/components/SearchBox';
+import NearMe from '@/components/NearMe';
 import RatePrompt from '@/components/RatePrompt';
 import { LOCATIONS, TALUKS, getTalukBySlug, talukSlug } from '@/lib/catalog';
 import { LAST_TALUK_COOKIE } from '@/lib/config';
@@ -32,6 +33,7 @@ export default async function HomePage() {
         {pendingRating && <RatePrompt providerId={pendingRating.id} providerName={pick(lang, pendingRating, 'name')} />}
 
         <SearchBox />
+        <NearMe />
 
         {/* Shortcuts */}
         {(lastTaluk?.is_launched || (user && user.saved_provider_ids.length > 0)) && (

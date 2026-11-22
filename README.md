@@ -40,6 +40,7 @@ has its own signed cookie, and one role's cookie can't access the others' APIs.
   [`src/proxy.ts`](src/proxy.ts) redirects pages, and every API route re-checks the session itself.
 - **Admin login:** PIN from `ADMIN_SECRET_PIN`, rate-limited. Production refuses PINs shorter
   than 8 characters and the old published PINs.
+- **Provider login modes** (`NEXT_PUBLIC_PROVIDER_LOGIN_MODE`): `phone` = phone only, no check, for local testing (production builds refuse it); `pin` = phone + 4-digit PIN (live until SMS is bought); `otp` = SMS code. Providers always log in *before* registering, so the admin only gets requests from logged-in numbers. In dev, the sample providers' PIN is `2580`.
 - **Provider OTP:** 6-digit, expires after 5 minutes, at most 5 attempts. **In dev the OTP is shown on screen
   and printed in the terminal.** In production it returns "SMS unavailable" until an SMS gateway
   (DLT-registered, e.g. MSG91, or Supabase phone auth) is wired into
@@ -63,6 +64,11 @@ Requires Node 20.9+. Generate a session secret with `openssl rand -base64 48`.
 1. Put the phone and the Mac on the same Wi-Fi.
 2. Run `ipconfig getifaddr en0` and open `http://<MAC_IP>:3000` on the phone.
 3. In Safari: Share → **Add to Home Screen**.
+
+## Troubleshooting
+
+- **The page keeps reloading by itself in dev** (the browser console shows `HMR hash mismatch`): the `.next` build cache is out of sync, usually because `npm run build` ran while `npm run dev` was running. Stop the dev server, run `rm -rf .next`, then `npm run dev` again. Don't run a production build while the dev server is running.
+- **"Too many attempts"**: rate-limit counters live in server memory. Restart the server to clear them while testing.
 
 ## Scripts
 

@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getAdminSession, jsonError, readJson } from '@/lib/server/auth';
-import { countUsers, listOpenReports, resolveReports } from '@/lib/server/db';
+import { countUsers, listOpenReports, recordAudit, resolveReports } from '@/lib/server/db';
+import { clientIp } from '@/lib/server/rateLimit';
 
 export async function GET() {
   if (!(await getAdminSession())) return jsonError('unauthorized', 401);
@@ -13,5 +14,7 @@ export async function POST(request: Request) {
   if (!(await getAdminSession())) return jsonError('unauthorized', 401);
   const { provider_id } = await readJson(request);
   if (typeof provider_id !== 'string') return jsonError('invalid', 400);
-  return NextResponse.json({ resolved: await resolveReports(provider_id) });
+  const resolved = await resolveReports(provider_id);
+  await recordAudit({ actor: 'admin', action: 'reports.resolve', target: provider_id, detail: `${resolved}`, ip: clientIp(request) });
+  return NextResponse.json({ resolved });
 }

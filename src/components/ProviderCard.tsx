@@ -40,6 +40,17 @@ function postJson(url: string, body: unknown) {
   return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
 }
 
+// "5 Dec" for a future busy date; null when it is today (shown as "busy today").
+function busyUntilLabel(date: string, lang: string): string | null {
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  if (date <= today) return null;
+  return new Date(`${date}T00:00:00Z`).toLocaleDateString(lang === 'en' ? 'en-IN' : 'kn-IN', {
+    day: 'numeric',
+    month: 'short',
+    timeZone: 'UTC',
+  });
+}
+
 export default function ProviderCard({ provider, loggedIn, saved = false }: ProviderCardProps) {
   const pathname = usePathname();
   const { lang, t } = useT();
@@ -103,7 +114,9 @@ export default function ProviderCard({ provider, loggedIn, saved = false }: Prov
         {!provider.is_available_today && (
           <span className="flex items-center gap-1 font-bold bg-amber-100 text-amber-900 px-2 py-0.5 rounded-md">
             <Clock className="w-3.5 h-3.5" />
-            {t('card.busyToday')}
+            {provider.busy_until && busyUntilLabel(provider.busy_until, lang)
+              ? t('card.busyUntil', { date: busyUntilLabel(provider.busy_until, lang) as string })
+              : t('card.busyToday')}
           </span>
         )}
 
@@ -117,9 +130,46 @@ export default function ProviderCard({ provider, loggedIn, saved = false }: Prov
         {provider.experience_years !== undefined && provider.experience_years > 0 && (
           <span className="text-slate-500">{t('card.experience', { n: provider.experience_years })}</span>
         )}
+
+        {provider.team_size !== undefined && (
+          <span className="text-slate-500">{t('card.teamSize', { n: provider.team_size })}</span>
+        )}
+
+        {provider.distance_km !== undefined && (
+          <span className="font-bold text-malnad-800">
+            {t('card.distance', { km: provider.distance_km < 1 ? '<1' : provider.distance_km })}
+          </span>
+        )}
+
+        {provider.serves_entire_taluk && (
+          <span className="font-semibold bg-sky-50 text-sky-800 px-2 py-0.5 rounded-md">{t('card.wholeTaluk')}</span>
+        )}
       </div>
 
-      {provider.short_address_kn && <p className="text-xs text-slate-500 mt-1.5">{provider.short_address_kn}</p>}
+      {provider.description_kn && <p className="text-sm text-slate-700 mt-2 line-clamp-3">{provider.description_kn}</p>}
+      {provider.charges_note && (
+        <p className="text-xs text-slate-600 mt-1.5">
+          <span className="font-semibold">{t('card.charges')}</span> {provider.charges_note}
+        </p>
+      )}
+      {provider.short_address_kn && (
+        <p className="text-xs text-slate-500 mt-1.5">
+          {provider.short_address_kn}
+          {provider.map_url && (
+            <>
+              {' • '}
+              <a href={provider.map_url} target="_blank" rel="noopener noreferrer" className="font-bold text-malnad-700">
+                {t('card.directions')}
+              </a>
+            </>
+          )}
+        </p>
+      )}
+      {!provider.short_address_kn && provider.map_url && (
+        <a href={provider.map_url} target="_blank" rel="noopener noreferrer" className="inline-block text-xs font-bold text-malnad-700 mt-1.5">
+          📍 {t('card.directions')}
+        </a>
+      )}
 
       {phone ? (
         <>

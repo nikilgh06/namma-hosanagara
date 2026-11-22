@@ -1,15 +1,19 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { CATEGORIES, LOCATIONS, TALUKS } from '@/lib/catalog';
-import { UserPlus, ArrowLeft, CheckCircle2, ShieldCheck } from 'lucide-react';
+import { UserPlus, ArrowLeft, ShieldCheck } from 'lucide-react';
 import LanguageToggle from '@/components/LanguageToggle';
 import { useT } from '@/components/LanguageProvider';
 import { pick } from '@/lib/i18n';
+import ProfileFields, { EMPTY_PROFILE, profilePayload } from '@/components/ProfileFields';
+import { PROVIDER_LOGIN_MODE } from '@/lib/config';
 
 export default function ProviderRegisterPage() {
   const { lang, t } = useT();
+  const router = useRouter();
   const [nameKn, setNameKn] = useState('');
   const [nameEn, setNameEn] = useState('');
   const [phone, setPhone] = useState('');
@@ -21,16 +25,34 @@ export default function ProviderRegisterPage() {
   const [locationId, setLocationId] = useState(LOCATIONS[0].id);
   const [experience, setExperience] = useState('3');
   const [addressNote, setAddressNote] = useState('');
+  const [profile, setProfile] = useState(EMPTY_PROFILE);
+  const [pin, setPin] = useState('');
+  const [pinConfirm, setPinConfirm] = useState('');
   const [consent, setConsent] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [submitted, setSubmitted] = useState(false);
 
   const talukVillages = LOCATIONS.filter((l) => l.taluk_name_kn === talukName);
+
+  // The phone comes from the login step and can't be changed here.
+  useEffect(() => {
+    fetch('/api/provider/applicant')
+      .then(async (res) => {
+        if (!res.ok) return router.replace('/provider/login');
+        const { phone: p } = await res.json();
+        setPhone(p);
+        setWhatsapp((w) => w || p);
+      })
+      .catch(() => undefined);
+  }, [router]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    if (PROVIDER_LOGIN_MODE === 'pin' && pin !== pinConfirm) {
+      setError(t('preg.pinMismatch'));
+      return;
+    }
     setLoading(true);
     try {
       const res = await fetch('/api/providers/register', {
@@ -45,6 +67,8 @@ export default function ProviderRegisterPage() {
           base_location_id: locationId,
           experience_years: experience,
           short_address_kn: addressNote,
+          ...profilePayload(profile, categoryId),
+          pin: PROVIDER_LOGIN_MODE === 'pin' ? pin : undefined,
           consent,
         }),
       });
@@ -52,7 +76,8 @@ export default function ProviderRegisterPage() {
         setError((await res.json().catch(() => null))?.error ?? t('preg.failed'));
         return;
       }
-      setSubmitted(true);
+      // Registered and logged in: the dashboard shows the review status.
+      router.push('/provider/dashboard');
     } catch {
       setError(t('err.networkRetry'));
     } finally {
@@ -60,43 +85,10 @@ export default function ProviderRegisterPage() {
     }
   };
 
-  if (submitted) {
-    return (
-      <div className="min-h-screen bg-slate-50 flex items-center justify-center max-w-md mx-auto px-4 py-8">
-        <div className="bg-white rounded-3xl p-6 shadow-sm border border-slate-200 text-center space-y-4">
-          <div className="w-16 h-16 rounded-full bg-emerald-100 text-emerald-700 flex items-center justify-center mx-auto">
-            <CheckCircle2 className="w-10 h-10" />
-          </div>
-
-          <h2 className="text-xl font-bold text-slate-900">
-            {t('preg.successTitle')}
-          </h2>
-          <p className="text-sm text-slate-600 leading-relaxed">
-            {t('preg.successBody')}
-          </p>
-
-          <div className="p-3 bg-amber-50 rounded-xl border border-amber-200 text-xs text-amber-900 text-left">
-            <p className="font-bold">{t('preg.pendingTitle')}</p>
-            <p className="mt-0.5 text-amber-700">
-              {t('preg.pendingBody')}
-            </p>
-          </div>
-
-          <Link
-            href="/provider/login"
-            className="block w-full bg-malnad-700 hover:bg-malnad-800 text-white font-bold py-3 rounded-xl text-sm shadow-md"
-          >
-            {t('preg.loginCta')}
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
   const inputClass = 'w-full py-2.5 px-3 rounded-xl border border-slate-300 text-sm font-medium focus:outline-none focus:border-malnad-700';
 
   return (
-    <div className="min-h-screen bg-slate-50 max-w-md mx-auto px-4 py-6">
+    <div className="min-h-screen bg-slate-50 max-w-md mx-auto w-full px-4 py-6">
       <div className="flex items-center justify-between mb-4">
         <Link
           href="/"
@@ -178,6 +170,7 @@ export default function ProviderRegisterPage() {
             <label className="block text-xs font-bold text-slate-700 mb-1">
               {t('preg.phone')}
             </label>
+            <p className="text-[11px] text-slate-500 mb-1">{t('preg.phoneLocked')}</p>
             <div className="flex items-center rounded-xl border border-slate-300 focus-within:border-malnad-700 px-3">
               <span className="text-sm font-bold text-slate-500 mr-2 border-r border-slate-200 pr-2">
                 +91
@@ -188,12 +181,9 @@ export default function ProviderRegisterPage() {
                 pattern="[6-9][0-9]{9}"
                 maxLength={10}
                 value={phone}
-                onChange={(e) => {
-                  setPhone(e.target.value.replace(/\D/g, ''));
-                  if (!whatsappEdited) setWhatsapp(e.target.value.replace(/\D/g, ''));
-                }}
-                placeholder="94812 34567"
-                className="w-full py-2.5 text-sm text-slate-900 focus:outline-none"
+                readOnly
+                aria-readonly="true"
+                className="w-full py-2.5 text-sm text-slate-500 bg-transparent focus:outline-none"
                 required
               />
             </div>
@@ -231,6 +221,8 @@ export default function ProviderRegisterPage() {
                   setTalukName(e.target.value);
                   const firstVill = LOCATIONS.find((l) => l.taluk_name_kn === e.target.value);
                   if (firstVill) setLocationId(firstVill.id);
+                  // Service villages belong to a taluk; start over when it changes.
+                  setProfile((p) => ({ ...p, service_village_ids: [], serves_entire_taluk: false }));
                 }}
                 className={inputClass}
               >
@@ -286,6 +278,52 @@ export default function ProviderRegisterPage() {
               maxLength={255}
             />
           </div>
+
+          {/* Login PIN (until OTP login is switched on) */}
+          {PROVIDER_LOGIN_MODE === 'pin' && (
+            <div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label htmlFor="reg-pin" className="block text-xs font-bold text-slate-700 mb-1">{t('preg.pin')}</label>
+                  <input
+                    id="reg-pin"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    pattern="[0-9]{4}"
+                    maxLength={4}
+                    value={pin}
+                    onChange={(e) => setPin(e.target.value.replace(/\D/g, ''))}
+                    className={`${inputClass} text-center tracking-[0.4em]`}
+                    required
+                  />
+                </div>
+                <div>
+                  <label htmlFor="reg-pin2" className="block text-xs font-bold text-slate-700 mb-1">{t('preg.pinConfirm')}</label>
+                  <input
+                    id="reg-pin2"
+                    type="password"
+                    inputMode="numeric"
+                    autoComplete="new-password"
+                    pattern="[0-9]{4}"
+                    maxLength={4}
+                    value={pinConfirm}
+                    onChange={(e) => setPinConfirm(e.target.value.replace(/\D/g, ''))}
+                    className={`${inputClass} text-center tracking-[0.4em]`}
+                    required
+                  />
+                </div>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-1">{t('preg.pinHint')}</p>
+            </div>
+          )}
+
+          {/* Optional details that help customers choose */}
+          <fieldset className="border-t border-slate-200 pt-4 mt-2">
+            <legend className="text-sm font-bold text-slate-900 pr-2">{t('pf.sectionTitle')}</legend>
+            <p className="text-xs text-slate-500 mb-3">{t('pf.sectionHint')}</p>
+            <ProfileFields value={profile} onChange={setProfile} categoryId={categoryId} baseLocationId={locationId} />
+          </fieldset>
 
           {/* Consent to publish phone number (DPDP Act) */}
           <label className="flex items-start gap-2 py-1 text-xs text-slate-700">

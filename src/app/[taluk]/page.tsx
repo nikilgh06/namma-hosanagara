@@ -11,6 +11,8 @@ import RememberTaluk from '@/components/RememberTaluk';
 import CategoryIcon from '@/components/CategoryIcon';
 import { CATEGORIES, SECTIONS, getTalukBySlug, talukSlug } from '@/lib/catalog';
 import { loadListing } from '@/lib/server/listing';
+import { formatNear, parseNear } from '@/lib/geo';
+import { offersCategory } from '@/lib/search';
 import { pick } from '@/lib/i18n';
 import { getT } from '@/lib/i18n/server';
 
@@ -23,7 +25,9 @@ export async function generateMetadata({ params }: PageProps<'/[taluk]'>): Promi
   return { title: t('taluk.metaTitle', { name: pick(lang, taluk, 'name') }) };
 }
 
-export default async function TalukPage({ params }: PageProps<'/[taluk]'>) {
+export default async function TalukPage({ params, searchParams }: PageProps<'/[taluk]'>) {
+  const near = parseNear((await searchParams).near);
+  const nearQs = near ? `?near=${formatNear(near)}` : '';
   const taluk = getTalukBySlug((await params).taluk);
   if (!taluk) notFound();
 
@@ -31,7 +35,7 @@ export default async function TalukPage({ params }: PageProps<'/[taluk]'>) {
   const talukName = pick(lang, taluk, 'name');
   const slug = talukSlug(taluk);
   const inTaluk = providers.filter((p) => p.taluk_name_en === taluk.name_en);
-  const countFor = (categoryId: string) => inTaluk.filter((p) => p.category_id === categoryId).length;
+  const countFor = (categoryId: string) => inTaluk.filter((p) => offersCategory(p, categoryId)).length;
 
   if (!taluk.is_launched) {
     return (
@@ -68,7 +72,7 @@ export default async function TalukPage({ params }: PageProps<'/[taluk]'>) {
 
         {pendingRating && <RatePrompt providerId={pendingRating.id} providerName={pick(lang, pendingRating, 'name')} />}
 
-        <SearchBox taluk={slug} placeholder={t('search.placeholderTaluk', { taluk: talukName })} />
+        <SearchBox near={near ? formatNear(near) : undefined} taluk={slug} placeholder={t('search.placeholderTaluk', { taluk: talukName })} />
 
         {/* Emergency strip */}
         <div className="grid grid-cols-2 gap-2 mb-4">
@@ -77,7 +81,7 @@ export default async function TalukPage({ params }: PageProps<'/[taluk]'>) {
             return (
               <Link
                 key={c.id}
-                href={`/${slug}/${c.slug}`}
+                href={`/${slug}/${c.slug}${nearQs}`}
                 className={`flex items-center gap-2 rounded-2xl p-3 border ${
                   n > 0 ? 'bg-red-600 border-red-700 text-white shadow-md' : 'bg-red-50 border-red-100 text-red-300'
                 }`}
@@ -107,7 +111,7 @@ export default async function TalukPage({ params }: PageProps<'/[taluk]'>) {
                   return (
                     <Link
                       key={c.id}
-                      href={`/${slug}/${c.slug}`}
+                      href={`/${slug}/${c.slug}${nearQs}`}
                       className={`relative flex items-center gap-2.5 p-2.5 rounded-2xl border transition active:scale-95 ${
                         n > 0
                           ? 'bg-white border-slate-200 shadow-sm hover:border-malnad-300'

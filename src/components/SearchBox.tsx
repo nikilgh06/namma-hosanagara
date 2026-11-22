@@ -24,9 +24,11 @@ interface SearchBoxProps {
   taluk?: string;
   placeholder?: string;
   initialQuery?: string;
+  // Viewer's rounded position, kept so search results are sorted by distance too.
+  near?: string;
 }
 
-export default function SearchBox({ taluk, placeholder, initialQuery = '' }: SearchBoxProps) {
+export default function SearchBox({ taluk, placeholder, initialQuery = '', near }: SearchBoxProps) {
   const router = useRouter();
   const { lang, t } = useT();
   const [query, setQuery] = useState(initialQuery);
@@ -37,6 +39,7 @@ export default function SearchBox({ taluk, placeholder, initialQuery = '' }: Sea
     if (!text) return;
     const params = new URLSearchParams({ q: text });
     if (taluk) params.set('taluk', taluk);
+    if (near) params.set('near', near);
     router.push(`/search?${params}`);
   };
 

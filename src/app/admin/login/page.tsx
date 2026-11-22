@@ -35,7 +35,7 @@ export default function AdminLoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-between max-w-md mx-auto px-4 py-8">
+    <div className="min-h-screen bg-slate-900 text-white flex flex-col justify-between max-w-md mx-auto w-full px-4 py-8">
       <div>
         <Link
           href="/"

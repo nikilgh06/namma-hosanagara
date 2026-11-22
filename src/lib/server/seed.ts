@@ -3,6 +3,9 @@ import { ProviderRecord } from '../types';
 // DEV-ONLY sample providers, loaded when .data/db.json doesn't exist and
 // NODE_ENV !== 'production'. The phone numbers are made up and may belong to
 // real people — never ship these to a public deployment.
+// Login PIN for every sample provider in development (PIN login mode).
+export const DEV_DEMO_PIN = '2580';
+
 type Seed = Omit<ProviderRecord, 'created_at' | 'is_available_today' | 'whatsapp_number'> &
   Partial<Pick<ProviderRecord, 'is_available_today'>>;
 

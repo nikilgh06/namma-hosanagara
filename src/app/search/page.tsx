@@ -4,8 +4,10 @@ import Breadcrumb from '@/components/Breadcrumb';
 import SearchBox from '@/components/SearchBox';
 import ProviderCard from '@/components/ProviderCard';
 import { getTalukBySlug, talukSlug } from '@/lib/catalog';
-import { byAvailabilityThenPopularity, searchProviders } from '@/lib/search';
+import { searchProviders } from '@/lib/search';
 import { loadListing } from '@/lib/server/listing';
+import { recordSearch } from '@/lib/server/db';
+import { parseNear } from '@/lib/geo';
 import { pick } from '@/lib/i18n';
 import { getT } from '@/lib/i18n/server';
 
@@ -16,10 +18,15 @@ export default async function SearchPage({ searchParams }: PageProps<'/search'>)
   const q = typeof sp.q === 'string' ? sp.q.slice(0, 100) : '';
   const taluk = typeof sp.taluk === 'string' ? getTalukBySlug(sp.taluk) : undefined;
 
-  const [{ user, providers, savedIds, list }, { lang, t }] = await Promise.all([loadListing(), getT()]);
+  const near = parseNear(sp.near);
+  const [{ user, providers, savedIds, list }, { lang, t }] = await Promise.all([loadListing(near), getT()]);
   const talukName = taluk ? pick(lang, taluk, 'name') : '';
   const pool = taluk ? providers.filter((p) => p.taluk_name_en === taluk.name_en) : providers;
-  const results = searchProviders(pool, q).sort(byAvailabilityThenPopularity);
+  const scored = searchProviders(pool, q);
+  recordSearch(q, scored.length);
+  const score = new Map(scored.map((r) => [r.provider.id, r.score]));
+  // Best spelling match first; within equal scores keep availability/distance order.
+  const results = list(scored.map((r) => r.provider)).sort((a, b) => (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0));
 
   return (
     <div className="flex flex-col min-h-screen">
@@ -32,7 +39,7 @@ export default async function SearchPage({ searchParams }: PageProps<'/search'>)
             { label: t('nav.search') },
           ]}
         />
-        <SearchBox taluk={taluk ? talukSlug(taluk) : undefined} initialQuery={q} />
+        <SearchBox taluk={taluk ? talukSlug(taluk) : undefined} initialQuery={q} near={near ? `${near.lat},${near.lng}` : undefined} />
 
         <p className="text-sm text-slate-600 px-1 mb-2">
           {t('search.results', { q, n: results.length })}
@@ -41,7 +48,7 @@ export default async function SearchPage({ searchParams }: PageProps<'/search'>)
 
         <div className="space-y-2.5">
           {results.map((p) => (
-            <ProviderCard key={p.id} provider={list([p])[0]} loggedIn={Boolean(user)} saved={savedIds.has(p.id)} />
+            <ProviderCard key={p.id} provider={p} loggedIn={Boolean(user)} saved={savedIds.has(p.id)} />
           ))}
         </div>
 

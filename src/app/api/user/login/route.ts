@@ -12,7 +12,8 @@ const SESSION_TTL = 180 * 24 * 60 * 60;
 // The number is not verified, so never treat it as proof of identity.
 export async function POST(request: Request) {
   const { t } = await getT();
-  if (!rateLimit(`user-login:${clientIp(request)}`, 10, 60 * 60_000)) {
+  // Generous per IP: many villagers share one mobile-network IP (CGNAT).
+  if (!rateLimit(`user-login:${clientIp(request)}`, 60, 60 * 60_000)) {
     return jsonError(t('err.tooMany'), 429);
   }
 

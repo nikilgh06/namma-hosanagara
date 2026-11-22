@@ -8,10 +8,12 @@ import Breadcrumb from '@/components/Breadcrumb';
 import CategoryIcon from '@/components/CategoryIcon';
 import ProviderCard from '@/components/ProviderCard';
 import RememberTaluk from '@/components/RememberTaluk';
-import { getCategoryBySlug, getTalukBySlug, talukSlug } from '@/lib/catalog';
+import { LOCATIONS, getCategoryBySlug, getTalukBySlug, talukSlug } from '@/lib/catalog';
 import { APP_URL } from '@/lib/config';
-import { byAvailabilityThenPopularity } from '@/lib/search';
+import { byAvailabilityThenPopularity, offersCategory, servesVillage } from '@/lib/search';
 import { loadListing } from '@/lib/server/listing';
+import { formatNear, parseNear } from '@/lib/geo';
+import SortByDistance from '@/components/SortByDistance';
 import { pick } from '@/lib/i18n';
 import { getT } from '@/lib/i18n/server';
 
@@ -35,22 +37,31 @@ export default async function CategoryPage({ params, searchParams }: Props) {
   if (!taluk || !category) notFound();
   if (!taluk.is_launched) redirect(`/${talukSlug(taluk)}`);
 
-  const villageParam = (await searchParams).village;
+  const sp = await searchParams;
+  const villageParam = sp.village;
+  const near = parseNear(sp.near);
   const selectedVillage = typeof villageParam === 'string' ? villageParam : null;
 
-  const [{ user, providers, savedIds, list }, { lang, t }] = await Promise.all([loadListing(), getT()]);
+  const [{ user, providers, savedIds, list }, { lang, t }] = await Promise.all([loadListing(near), getT()]);
   const talukName = pick(lang, taluk, 'name');
   const categoryName = pick(lang, category, 'name');
   const slug = talukSlug(taluk);
   const inCategory = providers
-    .filter((p) => p.taluk_name_en === taluk.name_en && p.category_id === category.id)
+    .filter((p) => p.taluk_name_en === taluk.name_en && offersCategory(p, category.id))
     .sort(byAvailabilityThenPopularity);
 
-  // Village chips: only villages that actually have providers here.
-  const villages = Array.from(new Map(inCategory.map((p) => [p.base_location_id, pick(lang, p, 'village_name')])).entries());
-  const shown = selectedVillage ? inCategory.filter((p) => p.base_location_id === selectedVillage) : inCategory;
+  // Village chips: villages in this taluk that at least one provider here serves.
+  const villages = LOCATIONS.filter(
+    (l) => l.taluk_name_en === taluk.name_en && inCategory.some((p) => servesVillage(p, l.id)),
+  ).map((l) => [l.id, pick(lang, l, 'village_name')] as const);
+  const shown = list(selectedVillage ? inCategory.filter((p) => servesVillage(p, selectedVillage)) : inCategory);
   const availableToday = inCategory.filter((p) => p.is_available_today).length;
+  const nearQs = near ? `near=${formatNear(near)}` : '';
   const here = `/${slug}/${category.slug}`;
+  const withQs = (extra?: string) => {
+    const qs = [extra, nearQs].filter(Boolean).join('&');
+    return qs ? `${here}?${qs}` : here;
+  };
 
   const inviteText = t('cat.inviteText', { taluk: talukName, category: categoryName, url: `${APP_URL}/provider/register` });
 
@@ -85,7 +96,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
         {villages.length > 1 && (
           <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar py-3">
             <Link
-              href={here}
+              href={withQs()}
               className={`text-xs px-3 py-1.5 rounded-full font-bold shrink-0 ${
                 !selectedVillage ? 'bg-malnad-700 text-white' : 'bg-white text-slate-600 border border-slate-200'
               }`}
@@ -95,7 +106,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
             {villages.map(([id, name]) => (
               <Link
                 key={id}
-                href={`${here}?village=${id}`}
+                href={withQs(`village=${id}`)}
                 className={`text-xs px-3 py-1.5 rounded-full font-bold shrink-0 ${
                   selectedVillage === id ? 'bg-malnad-700 text-white' : 'bg-white text-slate-600 border border-slate-200'
                 }`}
@@ -104,6 +115,10 @@ export default async function CategoryPage({ params, searchParams }: Props) {
               </Link>
             ))}
           </div>
+        )}
+
+        {inCategory.length > 1 && (
+          <SortByDistance active={Boolean(near)} clearHref={selectedVillage ? `${here}?village=${selectedVillage}` : here} someWithoutLocation={near !== null && shown.some((p) => p.distance_km === undefined)} />
         )}
 
         {/* Login nudge */}
@@ -122,7 +137,7 @@ export default async function CategoryPage({ params, searchParams }: Props) {
 
         <div className="space-y-2.5 mt-3">
           {shown.map((p) => (
-            <ProviderCard key={p.id} provider={list([p])[0]} loggedIn={Boolean(user)} saved={savedIds.has(p.id)} />
+            <ProviderCard key={p.id} provider={p} loggedIn={Boolean(user)} saved={savedIds.has(p.id)} />
           ))}
         </div>
 

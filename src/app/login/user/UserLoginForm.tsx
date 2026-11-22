@@ -45,7 +45,7 @@ export default function UserLoginForm() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 max-w-md mx-auto px-4 py-6">
+    <div className="min-h-screen bg-slate-50 max-w-md mx-auto w-full px-4 py-6">
       <div className="flex items-center justify-between mb-6">
         <Link href="/login" className="inline-flex items-center gap-1.5 text-sm text-slate-600 font-semibold">
           <ArrowLeft className="w-4 h-4" />
