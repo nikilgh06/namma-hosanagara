@@ -13,7 +13,7 @@ const SESSION_TTL = 180 * 24 * 60 * 60;
 export async function POST(request: Request) {
   const { t } = await getT();
   // Generous per IP: many villagers share one mobile-network IP (CGNAT).
-  if (!rateLimit(`user-login:${clientIp(request)}`, 60, 60 * 60_000)) {
+  if (!await rateLimit(`user-login:${clientIp(request)}`, 60, 60 * 60_000)) {
     return jsonError(t('err.tooMany'), 429);
   }
 

@@ -10,7 +10,7 @@ export async function POST(request: Request) {
   const session = await getProviderSession();
   if (!session) return jsonError('unauthorized', 401);
   const { t } = await getT();
-  if (!rateLimit(`pin-change:${session.sub}`, 5, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
+  if (!await rateLimit(`pin-change:${session.sub}`, 5, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
 
   const provider = await getProviderById(session.sub);
   if (!provider) return jsonError('not found', 404);

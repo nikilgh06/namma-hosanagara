@@ -19,13 +19,13 @@ export async function POST(request: Request) {
   const { phone: raw } = await readJson(request);
   const phone = typeof raw === 'string' ? normalizeMobile(raw) : null;
   if (!phone) return jsonError(t('err.phone'), 400);
-  if (!rateLimit(`start-ip:${clientIp(request)}`, 30, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
+  if (!await rateLimit(`start-ip:${clientIp(request)}`, 30, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
 
   const existing = await getProviderAuth(phone);
   if (existing?.archived) return jsonError(t('err.archived'), 403);
 
   if (PROVIDER_LOGIN_MODE === 'otp') {
-    if (!rateLimit(`otp-phone:${phone}`, 3, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
+    if (!await rateLimit(`otp-phone:${phone}`, 3, 15 * 60_000)) return jsonError(t('err.tooMany15'), 429);
     const sent = await issueOtp(phone);
     if (!sent.ok) return jsonError(t('err.smsUnavailable'), 503);
     return NextResponse.json({ next: 'otp', devCode: sent.devCode });

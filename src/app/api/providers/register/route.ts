@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   const phone = await getApplicantPhone();
   if (!phone) return jsonError(t('err.loginFirst'), 401);
   const ip = clientIp(request);
-  if (!rateLimit(`register-try:${ip}`, MAX_ATTEMPTS_PER_IP, HOUR) || isLimited(`register-ok:${ip}`, MAX_SIGNUPS_PER_IP)) {
+  if (!await rateLimit(`register-try:${ip}`, MAX_ATTEMPTS_PER_IP, HOUR) || await isLimited(`register-ok:${ip}`, MAX_SIGNUPS_PER_IP)) {
     return jsonError(t('err.tooMany'), 429);
   }
 
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
   try {
     const pinHash = PROVIDER_LOGIN_MODE === 'pin' ? await hashPin(body.pin as string) : undefined;
     const provider = await createProvider(parsed.value, { status: 'pending', consent: true, pinHash });
-    rateLimit(`register-ok:${ip}`, MAX_SIGNUPS_PER_IP, HOUR);
+    await rateLimit(`register-ok:${ip}`, MAX_SIGNUPS_PER_IP, HOUR);
     // Registered: swap the applicant login for a provider login → dashboard shows the status.
     const res = NextResponse.json({ ok: true }, { status: 201 });
     res.cookies.set(APPLICANT_COOKIE, '', sessionCookieOptions(0));

@@ -1,3 +1,4 @@
+import { after } from 'next/server';
 import Header from '@/components/Header';
 import Footer from '@/components/Footer';
 import Breadcrumb from '@/components/Breadcrumb';
@@ -23,7 +24,7 @@ export default async function SearchPage({ searchParams }: PageProps<'/search'>)
   const talukName = taluk ? pick(lang, taluk, 'name') : '';
   const pool = taluk ? providers.filter((p) => p.taluk_name_en === taluk.name_en) : providers;
   const scored = searchProviders(pool, q);
-  recordSearch(q, scored.length);
+  after(() => recordSearch(q, scored.length));
   const score = new Map(scored.map((r) => [r.provider.id, r.score]));
   // Best spelling match first; within equal scores keep availability/distance order.
   const results = list(scored.map((r) => r.provider)).sort((a, b) => (score.get(b.id) ?? 0) - (score.get(a.id) ?? 0));

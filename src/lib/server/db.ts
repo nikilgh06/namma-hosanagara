@@ -1,6 +1,8 @@
 import { promises as fs } from 'fs';
 import path from 'path';
 import { randomUUID } from 'crypto';
+import { setTimeout as delay } from 'node:timers/promises';
+import { cache } from 'react';
 import { getLocation, isLaunchedTaluk } from '../catalog';
 import { distanceKm } from '../geo';
 import {
@@ -20,10 +22,10 @@ import {
 import { ProfileInput, ProviderInput } from '../validation';
 import { DEV_DEMO_PIN, seedProviders } from './seed';
 import { hashPin } from './pin';
+import { getServerDatabase } from './supabase';
 
-// File-backed store for local development and single-server pilots.
-// It does NOT work on serverless hosts (read-only/ephemeral disk) — swap these
-// functions for Supabase queries (see supabase/schema.sql) before deploying there.
+// Vercel uses the shared Supabase store. Local development and single-server
+// installs can continue to use the JSON file.
 
 interface DbShape {
   providers: ProviderRecord[];
@@ -80,7 +82,7 @@ function normalize(db: Partial<DbShape>): DbShape {
 
 // Parsing the whole file on every request was the main cost per page; re-read
 // only when the file's mtime changes (e.g. edited by hand or another process).
-async function load(): Promise<DbShape> {
+async function loadLocal(): Promise<DbShape> {
   try {
     const { mtimeMs } = await fs.stat(DB_FILE);
     const cached = globalStore.__nhCache;
@@ -101,6 +103,19 @@ async function load(): Promise<DbShape> {
     return fresh;
   }
 }
+
+type ServerDatabase = NonNullable<ReturnType<typeof getServerDatabase>>;
+
+async function readRemote(db: ServerDatabase) {
+  const { data, error } = await db.from('directory_store').select('revision, state').eq('id', 1).single();
+  if (error) throw new Error(`Directory database read failed (${error.code})`);
+  return { revision: data.revision as string, state: normalize(data.state) };
+}
+
+const load = cache(async (): Promise<DbShape> => {
+  const remote = getServerDatabase();
+  return remote ? (await readRemote(remote)).state : loadLocal();
+});
 
 async function backupOncePerDay(): Promise<void> {
   const day = todayIST();
@@ -126,10 +141,37 @@ async function persist(db: DbShape): Promise<void> {
   globalStore.__nhCache = { mtimeMs, db };
 }
 
-// Serialized read-modify-write. Call `skip()` when nothing changed to avoid a rewrite.
-function mutate<T>(fn: (db: DbShape, skip: () => void) => T): Promise<T> {
+type Change<T> = (db: DbShape, skip: () => void) => T;
+
+async function mutateRemote<T>(remote: ServerDatabase, fn: Change<T>): Promise<T> {
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const { revision, state } = await readRemote(remote);
+    let skipped = false;
+    const result = fn(state, () => { skipped = true; });
+    if (skipped) return result;
+
+    const { data, error } = await remote.from('directory_store')
+      .update({ revision: randomUUID(), state })
+      .eq('id', 1)
+      .eq('revision', revision)
+      .select('id')
+      .maybeSingle();
+    if (error) throw new Error(`Directory database write failed (${error.code})`);
+    if (data) return result;
+
+    // A concurrent writer won. Replay the in-memory change on the latest state.
+    await delay(Math.random() * Math.min(250, 15 * 2 ** attempt));
+  }
+  throw new Error('Directory database is busy. Please retry.');
+}
+
+// Call `skip()` when nothing changed to avoid a rewrite.
+function mutate<T>(fn: Change<T>): Promise<T> {
+  const remote = getServerDatabase();
+  if (remote) return mutateRemote(remote, fn);
+
   const run = (globalStore.__nhWriteQueue ?? Promise.resolve()).then(async () => {
-    const db = await load();
+    const db = await loadLocal();
     let skipped = false;
     try {
       const result = fn(db, () => {
@@ -634,43 +676,28 @@ export async function storeHealth(): Promise<{ providers: number; users: number 
 }
 
 // ---------------------------------------------------------------------------
-// Search log (buffered: searches are frequent, so counts are flushed in batches)
+// Search log
 // ---------------------------------------------------------------------------
 
 const MAX_SEARCH_TERMS = 2_000;
-const SEARCH_FLUSH_MS = 30_000;
-const gs = globalThis as unknown as { __nhSearchBuf?: Map<string, { count: number; zero: number }>; __nhSearchTimer?: boolean };
 
-export function recordSearch(query: string, results: number): void {
+export async function recordSearch(query: string, results: number): Promise<void> {
   const q = query.trim().toLowerCase().slice(0, 60);
   if (q.length < 2) return;
-  const buf = (gs.__nhSearchBuf ??= new Map());
-  const cur = buf.get(q) ?? { count: 0, zero: 0 };
-  cur.count += 1;
-  if (results === 0) cur.zero += 1;
-  buf.set(q, cur);
-  if (gs.__nhSearchTimer) return;
-  gs.__nhSearchTimer = true;
-  setTimeout(() => {
-    gs.__nhSearchTimer = false;
-    const batch = gs.__nhSearchBuf;
-    gs.__nhSearchBuf = new Map();
-    if (!batch || batch.size === 0) return;
-    mutate((db) => {
-      const now = new Date().toISOString();
-      for (const [term, c] of batch) {
-        const s = db.searches[term] ?? { q: term, count: 0, zero: 0, last_at: now };
-        db.searches[term] = { q: term, count: s.count + c.count, zero: s.zero + c.zero, last_at: now };
-      }
-      const keys = Object.keys(db.searches);
-      if (keys.length > MAX_SEARCH_TERMS) {
-        keys
-          .sort((a, b) => db.searches[a].last_at.localeCompare(db.searches[b].last_at))
-          .slice(0, keys.length - MAX_SEARCH_TERMS)
-          .forEach((k) => delete db.searches[k]);
-      }
-    }).catch((err) => console.error('search log flush failed', err));
-  }, SEARCH_FLUSH_MS);
+  await mutate((db) => {
+    const last_at = new Date().toISOString();
+    const previous = Object.hasOwn(db.searches, q) ? db.searches[q] : { count: 0, zero: 0 };
+    db.searches = {
+      ...db.searches,
+      [q]: { q, count: previous.count + 1, zero: previous.zero + Number(results === 0), last_at },
+    };
+
+    const keys = Object.keys(db.searches);
+    if (keys.length > MAX_SEARCH_TERMS) {
+      const oldest = keys.reduce((a, b) => db.searches[a].last_at <= db.searches[b].last_at ? a : b);
+      delete db.searches[oldest];
+    }
+  });
 }
 
 // ---------------------------------------------------------------------------

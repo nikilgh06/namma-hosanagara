@@ -1,5 +1,7 @@
-// In-memory fixed-window limiter. Good enough for a single server; use a shared
-// store (e.g. Supabase/Redis) once there is more than one instance.
+import { createHmac } from 'node:crypto';
+import { getServerDatabase } from './supabase';
+
+// Fixed windows shared by Vercel instances. Local runs use memory instead.
 
 interface Bucket {
   count: number;
@@ -26,8 +28,23 @@ function sweep(now: number) {
   }
 }
 
+function keyHash(key: string): string {
+  const secret = process.env.SESSION_SECRET;
+  if (!secret || secret.length < 32) throw new Error('SESSION_SECRET is required for shared rate limits');
+  return createHmac('sha256', secret).update(`rate-limit:${key}`).digest('hex');
+}
+
 // Returns true if the call is allowed.
-export function rateLimit(key: string, limit: number, windowMs: number): boolean {
+export async function rateLimit(key: string, limit: number, windowMs: number): Promise<boolean> {
+  const db = getServerDatabase();
+  if (db) {
+    const { data, error } = await db.rpc('take_directory_rate_limit', {
+      p_key: keyHash(key), p_limit: limit, p_window_ms: windowMs,
+    });
+    if (error) throw new Error(`Rate-limit update failed (${error.code})`);
+    return data === true;
+  }
+
   const now = Date.now();
   g.__nhRateCalls = ((g.__nhRateCalls ?? 0) + 1) % SWEEP_EVERY;
   if (g.__nhRateCalls === 0 || buckets.size > MAX_BUCKETS) sweep(now);
@@ -42,13 +59,31 @@ export function rateLimit(key: string, limit: number, windowMs: number): boolean
 
 // True if the key has already used up its allowance; does not count a call.
 // Pair with rateLimit() after the action succeeds to count only successes.
-export function isLimited(key: string, limit: number): boolean {
+export async function isLimited(key: string, limit: number): Promise<boolean> {
+  const db = getServerDatabase();
+  if (db) {
+    const { data, error } = await db.from('directory_rate_limits').select('key')
+      .eq('key', keyHash(key))
+      .gte('hits', limit)
+      .gt('reset_at', new Date().toISOString())
+      .maybeSingle();
+    if (error) throw new Error(`Rate-limit check failed (${error.code})`);
+    return data !== null;
+  }
+
   const bucket = buckets.get(key);
   return bucket !== undefined && bucket.resetAt > Date.now() && bucket.count >= limit;
 }
 
 // Forget a key's count (e.g. unlock a phone after an admin-verified PIN reset).
-export function clearLimit(key: string): void {
+export async function clearLimit(key: string): Promise<void> {
+  const db = getServerDatabase();
+  if (db) {
+    const { error } = await db.from('directory_rate_limits').delete().eq('key', keyHash(key));
+    if (error) throw new Error(`Rate-limit clear failed (${error.code})`);
+    return;
+  }
+
   buckets.delete(key);
 }
 

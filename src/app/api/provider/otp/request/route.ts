@@ -16,8 +16,8 @@ export async function POST(request: Request) {
   if (!phone) return jsonError(t('err.phone'), 400);
 
   // Per phone stays strict (SMS cost); per IP is looser because of shared mobile IPs.
-  const okIp = rateLimit(`otp-ip:${clientIp(request)}`, 30, 15 * 60_000);
-  const okPhone = rateLimit(`otp-phone:${phone}`, 3, 15 * 60_000);
+  const okIp = await rateLimit(`otp-ip:${clientIp(request)}`, 30, 15 * 60_000);
+  const okPhone = await rateLimit(`otp-phone:${phone}`, 3, 15 * 60_000);
   if (!okIp || !okPhone) return jsonError(t('err.tooMany15'), 429);
 
   // New numbers get a code too: logging in is step 1 of registering.

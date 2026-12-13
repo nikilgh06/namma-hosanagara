@@ -17,8 +17,8 @@ function digest(s: string): Buffer {
 export async function POST(request: Request) {
   const { t } = await getT();
   // Per-IP plus a global cap: x-forwarded-for can be spoofed to dodge the per-IP limit.
-  const okIp = rateLimit(`admin-login:${clientIp(request)}`, 5, 15 * 60_000);
-  const okGlobal = rateLimit('admin-login:global', 30, 15 * 60_000);
+  const okIp = await rateLimit(`admin-login:${clientIp(request)}`, 5, 15 * 60_000);
+  const okGlobal = await rateLimit('admin-login:global', 30, 15 * 60_000);
   if (!okIp || !okGlobal) {
     return jsonError(t('err.tooMany15'), 429);
   }

@@ -31,11 +31,8 @@ has its own signed cookie, and one role's cookie can't access the others' APIs.
 
 ## How it works
 
-- **Data:** server-side store in [`src/lib/server/db.ts`](src/lib/server/db.ts), currently a
-  JSON file at `.data/db.json`. In dev it seeds sample providers on first run
-  (the phone numbers are fake, so never deploy the seed). It suits local and single-server pilots
-  but **does not work on serverless hosts**. Replace it with Supabase
-  ([`supabase/schema.sql`](supabase/schema.sql)) before deploying to Vercel or similar.
+- **Data:** the server-side store uses `.data/db.json` locally and Supabase on Vercel.
+  The local development store seeds sample providers on first run. Supabase starts empty.
 - **Auth:** HMAC-signed, HttpOnly session cookies ([`src/lib/server/session.ts`](src/lib/server/session.ts)).
   [`src/proxy.ts`](src/proxy.ts) redirects pages, and every API route re-checks the session itself.
 - **Admin login:** PIN from `ADMIN_SECRET_PIN`, rate-limited. Production refuses PINs shorter
@@ -79,9 +76,14 @@ Requires Node 20.9+. Generate a session secret with `openssl rand -base64 48`.
 | `npm run lint` | ESLint (flat config, Next core-web-vitals + TypeScript) |
 | `npx tsc --noEmit` | Type check |
 
-## Before a public launch
+## Deploy to Vercel
 
-1. Move the data layer to Supabase and apply `supabase/schema.sql` (RLS is on for every table).
-2. Wire up an SMS gateway for provider OTP.
-3. Set a strong `ADMIN_SECRET_PIN`. Later, replace it with per-admin phone login (`admin_users`).
-4. Set `NEXT_PUBLIC_APP_URL` and `NEXT_PUBLIC_SUPPORT_WHATSAPP`.
+1. Import the GitHub repository and set `main` as the production branch.
+2. Connect a Supabase database through the Vercel Marketplace. Scope its `SUPABASE_URL` and
+   `SUPABASE_SECRET_KEY` to Production. Use a separate database for any Preview deployments.
+3. In the Supabase SQL Editor, run [`20261213000000_directory_store.sql`](supabase/migrations/20261213000000_directory_store.sql).
+   It creates the service-only tables for the directory and shared rate limits. It is safe to run again.
+4. In Vercel Production, set `SESSION_SECRET` to a random value of at least 32 characters and set
+   `ADMIN_SECRET_PIN` to a strong private value of at least 8 characters. Set `NEXT_PUBLIC_APP_URL`
+   to the production URL and `NEXT_PUBLIC_PROVIDER_LOGIN_MODE=pin`. The `otp` mode requires an SMS gateway.
+5. Deploy from `main`, then check the homepage and `/api/health`. Add verified providers through `/admin`.

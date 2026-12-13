@@ -12,7 +12,7 @@ export async function POST() {
   const current = await getProviderById(session.sub);
   if (!current || current.archived_at || current.erased_at) return jsonError('not found', 404);
   if (current.status !== 'rejected') return jsonError('invalid', 400);
-  if (!rateLimit(`resubmit:${current.id}`, 1, 24 * 60 * 60_000)) return jsonError(t('err.tooMany'), 429);
+  if (!await rateLimit(`resubmit:${current.id}`, 1, 24 * 60 * 60_000)) return jsonError(t('err.tooMany'), 429);
 
   const provider = await updateProvider(current.id, { status: 'pending' });
   await recordAudit({ actor: `provider:${current.id}`, action: 'provider.resubmit', target: current.id, detail: `previous note: ${current.review_note ?? '—'}` });

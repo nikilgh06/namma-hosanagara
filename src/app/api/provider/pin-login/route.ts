@@ -25,9 +25,9 @@ export async function POST(request: Request) {
 
   const ip = clientIp(request);
   if (
-    !rateLimit(`pin-ip:${ip}`, 30, 15 * MIN) ||
-    isLimited(`pin-fail:${phone}`, FAILS_PER_15MIN) ||
-    isLimited(`pin-fail-day:${phone}`, FAILS_PER_DAY)
+    !await rateLimit(`pin-ip:${ip}`, 30, 15 * MIN) ||
+    await isLimited(`pin-fail:${phone}`, FAILS_PER_15MIN) ||
+    await isLimited(`pin-fail-day:${phone}`, FAILS_PER_DAY)
   ) {
     return jsonError(t('err.tooMany15'), 429);
   }
@@ -35,8 +35,8 @@ export async function POST(request: Request) {
   const auth = await getProviderAuth(phone);
   const ok = auth !== null && typeof pin === 'string' && (await verifyPin(pin, auth.pin_hash));
   if (!ok) {
-    rateLimit(`pin-fail:${phone}`, FAILS_PER_15MIN, 15 * MIN);
-    rateLimit(`pin-fail-day:${phone}`, FAILS_PER_DAY, 24 * 60 * MIN);
+    await rateLimit(`pin-fail:${phone}`, FAILS_PER_15MIN, 15 * MIN);
+    await rateLimit(`pin-fail-day:${phone}`, FAILS_PER_DAY, 24 * 60 * MIN);
     if (auth) await recordAudit({ actor: 'system', action: 'provider.login_failed', target: auth.id, ip });
     // Unknown number and wrong PIN get the same message; a provider onboarded by
     // the admin without a PIN is told to ask the admin for one.

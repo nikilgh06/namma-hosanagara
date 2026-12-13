@@ -11,7 +11,7 @@ export async function POST(request: Request, ctx: RouteContext<'/api/providers/[
   const channel: ContactChannel =
     new URL(request.url).searchParams.get('channel') === 'whatsapp' ? 'whatsapp' : 'call';
   const user = await getCurrentUser();
-  const countLead = rateLimit(`contact:${user?.id ?? clientIp(request)}:${id}`, 3, 60 * 60_000);
+  const countLead = await rateLimit(`contact:${user?.id ?? clientIp(request)}:${id}`, 3, 60 * 60_000);
   await recordContact(id, { userId: user?.id, channel, countLead });
   return new Response(null, { status: 204 });
 }

@@ -14,8 +14,8 @@ export async function POST(request: Request, ctx: RouteContext<'/api/admin/provi
   // The admin has just verified the provider by phone, so lift any lockout.
   const provider = await getProviderById(id);
   if (provider?.primary_phone) {
-    clearLimit(`pin-fail:${provider.primary_phone}`);
-    clearLimit(`pin-fail-day:${provider.primary_phone}`);
+    await clearLimit(`pin-fail:${provider.primary_phone}`);
+    await clearLimit(`pin-fail-day:${provider.primary_phone}`);
   }
   await recordAudit({ actor: 'admin', action: 'provider.pin_reset', target: id, ip: clientIp(request) });
   return NextResponse.json({ pin });
