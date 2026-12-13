@@ -84,6 +84,8 @@ Requires Node 20.9+. Generate a session secret with `openssl rand -base64 48`.
    versions of these variables if you named the connection. Use a separate database for Preview.
 3. In the Supabase SQL Editor, run [`20261213000000_directory_store.sql`](supabase/migrations/20261213000000_directory_store.sql).
    It creates the service-only tables for the directory and shared rate limits. It is safe to run again.
+   A production build can also apply and verify the migration with
+   `node scripts/prepare-vercel-deployment.mjs && npm run build` using the integration's `POSTGRES_URL`.
 4. In Vercel Production, set `SESSION_SECRET` to a random value of at least 32 characters and set
    `ADMIN_SECRET_PIN` to a strong private value of at least 8 characters. Set `NEXT_PUBLIC_APP_URL`
    to the production URL and `NEXT_PUBLIC_PROVIDER_LOGIN_MODE=pin`. The `otp` mode requires an SMS gateway.
