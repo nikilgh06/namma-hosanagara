@@ -80,7 +80,8 @@ Requires Node 20.9+. Generate a session secret with `openssl rand -base64 48`.
 
 1. Import the GitHub repository and set `main` as the production branch.
 2. Connect a Supabase database through the Vercel Marketplace. Scope its `SUPABASE_URL` and
-   `SUPABASE_SECRET_KEY` to Production. Use a separate database for any Preview deployments.
+   `SUPABASE_SECRET_KEY` to Production. The app also reads the `VERCEL_CONNECTION_ONE_`
+   versions of these variables if you named the connection. Use a separate database for Preview.
 3. In the Supabase SQL Editor, run [`20261213000000_directory_store.sql`](supabase/migrations/20261213000000_directory_store.sql).
    It creates the service-only tables for the directory and shared rate limits. It is safe to run again.
 4. In Vercel Production, set `SESSION_SECRET` to a random value of at least 32 characters and set
